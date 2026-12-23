@@ -1,36 +1,257 @@
-# This is a basic workflow to help you get started with Actions
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Управление поливом</title>
+<style>
+  body {
+    background-color: #1e1e1e;
+    color: #e0e0e0;
+    margin: 0;
+    padding: 16px;
+    font-family: sans-serif;
+  }
+  .controls-bar {
+    max-width: 600px;
+    margin: 0 auto 16px auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: #2c2c2c;
+    padding: 12px;
+    border-radius: 8px;
+  }
+  .control-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14px;
+  }
+  select, button.tool-btn {
+    background: #3d3d3d;
+    color: #fff;
+    border: 1px solid #555;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  button.tool-btn.active {
+    background: #d97706;
+    border-color: #f59e0b;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+    gap: 10px;
+    max-width: 600px;
+    margin: 0 auto;
+  }
+  .valve-btn {
+    background-color: #4a4a4a;
+    color: #e0e0e0;
+    border: none;
+    border-radius: 8px;
+    padding: 14px 8px;
+    min-height: 76px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.1s ease;
+    user-select: none;
+  }
+  .valve-btn:active {
+    transform: scale(0.97);
+  }
+  .valve-btn.active {
+    background-color: #7ee07e;
+    color: #143614;
+  }
+  .valve-btn.confirming {
+    background-color: #f59e0b;
+    color: #1e1e1e;
+  }
+  .valve-btn.editing {
+    border: 2px dashed #f59e0b;
+  }
+  .valve-title {
+    font-size: 15px;
+    font-weight: 600;
+    word-break: break-word;
+  }
+  .valve-sub {
+    font-size: 12px;
+    opacity: 0.85;
+  }
+</style>
+</head>
+<body>
 
-name: CI
+  <div class="controls-bar">
+    <div class="control-row">
+      <span>Таймер автоотключения:</span>
+      <select id="timerSelect">
+        <option value="0">Без таймера</option>
+        <option value="5">5 минут</option>
+        <option value="15" selected>15 минут</option>
+        <option value="30">30 минут</option>
+        <option value="60">60 минут</option>
+      </select>
+    </div>
+    <div class="control-row">
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+        <input type="checkbox" id="safeMode" checked> Защита от нажатий
+      </label>
+      <button class="tool-btn" id="editNamesBtn">Переименовать</button>
+    </div>
+  </div>
 
-# Controls when the workflow will run
-on:
-  # Triggers the workflow on push or pull request events but only for the "main" branch
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+  <div class="grid" id="valveGrid"></div>
 
-  # Allows you to run this workflow manually from the Actions tab
-  workflow_dispatch:
+  <script>
+    const TOTAL_VALVES = 20;
+    const grid = document.getElementById('valveGrid');
+    const timerSelect = document.getElementById('timerSelect');
+    const safeModeCheckbox = document.getElementById('safeMode');
+    const editNamesBtn = document.getElementById('editNamesBtn');
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
-jobs:
-  # This workflow contains a single job called "build"
-  build:
-    # The type of runner that the job will run on
-    runs-on: ubuntu-latest
+    const buttons = {};
+    const endTimes = {};
+    const confirmTimeouts = {};
+    let isEditMode = false;
 
-    # Steps represent a sequence of tasks that will be executed as part of the job
-    steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4
+    let valveNames = JSON.parse(localStorage.getItem('valveNames') || '{}');
 
-      # Runs a single command using the runners shell
-      - name: Run a one-line script
-        run: echo Hello, world!
+    editNamesBtn.addEventListener('click', () => {
+      isEditMode = !isEditMode;
+      editNamesBtn.classList.toggle('active', isEditMode);
+      editNamesBtn.textContent = isEditMode ? 'Готово' : 'Переименовать';
+      for (let i = 1; i <= TOTAL_VALVES; i++) {
+        buttons[i].classList.toggle('editing', isEditMode);
+      }
+    });
 
-      # Runs a set of commands using the runners shell
-      - name: Run a multi-line script
-        run: |
-          echo Add other actions to build,
-          echo test, and deploy your project.
+    for (let i = 1; i <= TOTAL_VALVES; i++) {
+      const btn = document.createElement('button');
+      btn.className = 'valve-btn';
+      btn.dataset.id = i;
+
+      const title = document.createElement('span');
+      title.className = 'valve-title';
+      title.textContent = valveNames[i] || `Клапан ${i}`;
+
+      const sub = document.createElement('span');
+      sub.className = 'valve-sub';
+      sub.textContent = `№${i}`;
+
+      btn.appendChild(title);
+      btn.appendChild(sub);
+
+      btn.addEventListener('click', () => handleValveClick(i, btn));
+      grid.appendChild(btn);
+      buttons[i] = btn;
+    }
+
+    function handleValveClick(id, btn) {
+      if (isEditMode) {
+        const currentName = valveNames[id] || `Клапан ${id}`;
+        const newName = prompt(`Введите название для клапана №${id}:`, currentName);
+        if (newName !== null && newName.trim() !== '') {
+          valveNames[id] = newName.trim();
+          localStorage.setItem('valveNames', JSON.stringify(valveNames));
+          btn.querySelector('.valve-title').textContent = valveNames[id];
+        }
+        return;
+      }
+
+      if (safeModeCheckbox.checked && !btn.classList.contains('confirming')) {
+        btn.classList.add('confirming');
+        const sub = btn.querySelector('.valve-sub');
+        const prevText = sub.textContent;
+        sub.textContent = 'Нажмите ещё раз';
+
+        confirmTimeouts[id] = setTimeout(() => {
+          btn.classList.remove('confirming');
+          if (!endTimes[id]) sub.textContent = prevText;
+        }, 3000);
+        return;
+      }
+
+      clearTimeout(confirmTimeouts[id]);
+      btn.classList.remove('confirming');
+      toggleValve(id, btn);
+    }
+
+    async function toggleValve(id, btn, forceState = null) {
+      const isActive = btn.classList.contains('active');
+      const nextState = forceState !== null ? forceState : (isActive ? 0 : 1);
+
+      btn.classList.toggle('active', Boolean(nextState));
+
+      if (nextState === 1) {
+        const mins = parseInt(timerSelect.value, 10);
+        if (mins > 0) {
+          endTimes[id] = Date.now() + mins * 60000;
+        } else {
+          delete endTimes[id];
+        }
+      } else {
+        delete endTimes[id];
+        btn.querySelector('.valve-sub').textContent = `№${id}`;
+      }
+
+      try {
+        const response = await fetch(`/api/valve?id=${id}&state=${nextState}`, { method: 'POST' });
+        if (!response.ok) throw new Error();
+      } catch (e) {
+        btn.classList.toggle('active', isActive);
+        if (isActive === false) delete endTimes[id];
+      }
+    }
+
+    function updateTimers() {
+      const now = Date.now();
+      for (let i = 1; i <= TOTAL_VALVES; i++) {
+        if (endTimes[i]) {
+          const left = endTimes[i] - now;
+          if (left <= 0) {
+            delete endTimes[i];
+            toggleValve(i, buttons[i], 0);
+          } else {
+            const m = Math.floor(left / 60000);
+            const s = Math.floor((left % 60000) / 1000);
+            buttons[i].querySelector('.valve-sub').textContent = `${m}:${s < 10 ? '0' : ''}${s}`;
+          }
+        }
+      }
+    }
+
+    async function syncStates() {
+      try {
+        const response = await fetch('/api/valves/status');
+        if (!response.ok) return;
+        const states = await response.json();
+        for (let i = 1; i <= TOTAL_VALVES; i++) {
+          if (buttons[i] && states[i] !== undefined) {
+            const serverActive = Boolean(states[i]);
+            buttons[i].classList.toggle('active', serverActive);
+            if (!serverActive && endTimes[i]) {
+              delete endTimes[i];
+              buttons[i].querySelector('.valve-sub').textContent = `№${i}`;
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    setInterval(updateTimers, 1000);
+    syncStates();
+    setInterval(syncStates, 2000);
+  </script>
+</body>
+</html>
